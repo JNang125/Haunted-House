@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Haunted House</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #05030a;
+      color: #f5f5f5;
+      font-family: "Press Start 2P", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      height: 100%;
+    }
+
+    /* Center canvas on page */
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #game-container {
+      position: relative;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    canvas {
+      border: 4px solid #444;
+      background: #000;
+      display: block;
+    }
+
+    /* Simple overlay text styling */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      text-align: center;
+      padding: 16px;
+    }
+
+    .overlay-box {
+      background: rgba(0,0,0,0.7);
+      border: 2px solid #666;
+      padding: 16px 20px;
+      max-width: 420px;
+      font-size: 10px;
+      line-height: 1.5;
+    }
+
+    .overlay-title {
+      font-size: 12px;
+      margin-bottom: 8px;
+      color: #ffdd55;
+    }
+
+    .small-text {
+      font-size: 9px;
+      margin-top: 8px;
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game" width="640" height="360"></canvas>
+    <div id="overlay"></div>
+  </div>
+
+  <script>
+    // =========================
+    // Core Setup
+    // =========================
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const overlayEl = document.getElementById("overlay");
+
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // Game States
+    const STATE = {
+      TITLE: "TITLE",
+      PLAYING: "PLAYING",
+      FLOOR_COMPLETE: "FLOOR_COMPLETE",
+      GAME_OVER: "GAME_OVER",
+      VICTORY: "VICTORY"
+    };
+
+    let gameState = STATE.TITLE;
+
+    // Floors are 1–9
+    const MAX_FLOOR = 9;
+    let currentFloor = 1;
+
+    // Player (Jared)
+    const player = {
+      x: WIDTH / 2 - 10,
+      y: HEIGHT - 70,
+      w: 20,
+      h: 28,
+      speed: 2.0,
+      vx: 0,
+      vy: 0,
+      maxHealth: 5,
+      health: 5,
+      hearts: 0 // Fear-Fender Hearts
+    };
+
+    // Input
+    const keys = {};
+
+    // Entities
+    let monsters = [];
+    let hearts = [];
+
+    // Camera / hallway visual
+    let hallwayOffset = 0;
+
+    // Utility random helpers
+    function randRange(min, max) {
+      return Math.random() * (max - min) + min;
+    }
+
+    function randInt(min, max) {
+      return Math.floor(randRange(min, max + 1));
+    }
+
+    // =========================
+    // Monsters Setup
+    // =========================
+
+    const MONSTER_TYPES = [
+      "Skeleton",
+      "Frankenstein",
+      "Witch",
+      "Goblin",
+      "Hockey Mask Killer"
+    ];
+
+    function createRandomMonster() {
+      const type = MONSTER_TYPES[randInt(0, MONSTER_TYPES.length - 1)];
+      const w = 28;
+      const h = 36;
+      const padding = 40;
+
+      return {
+        type,
+        x: randRange(padding, WIDTH - padding - w),
+        y: randRange(60, HEIGHT - 110),
+        w,
+        h,
+        // Slow, creepy shamble
+        speed: randRange(0.3, 0.7),
+        dirTimer: randRange(1, 3),
+        vx: 0,
+        vy: 0,
+        alpha: 0, // fade in
+        revealed: false
+      };
+    }
+
+    // Fear-Fender Hearts
+    function createRandomHeart() {
+      const size = 14;
+      const padding = 30;
+      return {
+        x: randRange(padding, WIDTH - padding - size),
+        y: randRange(80, HEIGHT - 120),
+        size
+      };
+    }
+
+    function resetFloor(floorNumber) {
+      currentFloor = floorNumber;
+
+      monsters = [];
+      hearts = [];
+
+      // Random number of monsters & hearts per floor
+      const monsterCount = randInt(0, 3); // can be zero!
+      const heartCount = randInt(1, 4);
+
+      for (let i = 0; i < monsterCount; i++) {
+        monsters.push(createRandomMonster());
+      }
+
+      for (let i = 0; i < heartCount; i++) {
+        hearts.push(createRandomHeart());
+      }
+
+      // Reset player position toward bottom middle
+      player.x = WIDTH / 2 - player.w / 2;
+      player.y = HEIGHT - 80;
+      player.vx = 0;
+      player.vy = 0;
+
+      hallwayOffset = 0;
+
+      // Fade-in / jumpscare delay flag
+      monsters.forEach(m => {
+        m.alpha = 0;
+        m.revealed = false;
+      });
+    }
+
+    function resetGame() {
+      player.health = player.maxHealth;
+      player.hearts = 0;
+      currentFloor = 1;
+      resetFloor(currentFloor);
+      gameState = STATE.TITLE;
+    }
+
+    // =========================
+    // Input Handling
+    // =========================
+
+    window.addEventListener("keydown", (e) => {
+      keys[e.key.toLowerCase()] = true;
+
+      if (gameState === STATE.TITLE) {
+        if (e.key === " " || e.key === "Enter") {
+          gameState = STATE.PLAYING;
+          overlayEl.innerHTML = "";
+          resetFloor(1);
+        }
+      } else if (gameState === STATE.FLOOR_COMPLETE) {
+        if (e.key === " " || e.key === "Enter") {
+          if (currentFloor < MAX_FLOOR) {
+            resetFloor(currentFloor + 1);
+            gameState = STATE.PLAYING;
+            overlayEl.innerHTML = "";
+          } else {
+            // Completed floor 9
+            gameState = STATE.VICTORY;
+            showVictoryOverlay();
+          }
+        }
+      } else if (gameState === STATE.GAME_OVER) {
+        if (e.key.toLowerCase() === "r") {
+          resetGame();
+          showTitleOverlay();
+        }
+      } else if (gameState === STATE.VICTORY) {
+        if (e.key.toLowerCase() === "r") {
+          resetGame();
+          showTitleOverlay();
+        }
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keys[e.key.toLowerCase()] = false;
+    });
+
+    // =========================
+    // Overlays
+    // =========================
+
+    function showTitleOverlay() {
+      overlayEl.innerHTML = `
+        <div class="overlay-box">
+          <div class="overlay-title">Haunted House</div>
+          <div>
+            You are <b>Jared</b>, hired to house-sit a wealthy couple's
+            <b>9-story mansion</b>.<br/><br/>
+            Every floor is a long, creaking hallway. Each time you step onto a
+            floor, something different waits in the dark:
+            <br/><br/>
+            <b>Skeletons</b>, <b>Frankenstein monsters</b>,
+            <b>Witches</b>, <b>Goblins</b>, and a
+            <b>hockey mask killer</b> lurk in the shadows.
+            <br/><br/>
+            Collect <b>Fear-Fender Hearts</b> to soften their blows.
+            Survive all 9 floors, and you make it out alive.
+          </div>
+          <div class="small-text">
+            Move with <b>WASD</b> or <b>Arrow Keys</b>. <br/>
+            Press <b>Space</b> or <b>Enter</b> to begin.
+          </div>
+        </div>
+      `;
+    }
+
+    function showFloorCompleteOverlay() {
+      overlayEl.innerHTML = `
+        <div class="overlay-box">
+          <div class="overlay-title">Floor ${currentFloor} cleared!</div>
+          <div>
+            The hallway falls silent. For now.<br/><br/>
+            Do you dare ascend to <b>Floor ${currentFloor + 1}</b>?
+          </div>
+          <div class="small-text">
+            Press <b>Space</b> or <b>Enter</b> to continue.
+          </div>
+        </div>
+      `;
+    }
+
+    function showGameOverOverlay() {
+      overlayEl.innerHTML = `
+        <div class="overlay-box">
+          <div class="overlay-title">You Died</div>
+          <div>
+            The mansion claims another unlucky house-sitter.
+            Maybe next time the <b>Fear-Fender Hearts</b> will be enough...
+          </div>
+          <div class="small-text">
+            Press <b>R</b> to restart the night.
+          </div>
+        </div>
+      `;
+    }
+
+    function showVictoryOverlay() {
+      overlayEl.innerHTML = `
+        <div class="overlay-box">
+          <div class="overlay-title">You Survived the Night</div>
+          <div>
+            Against all odds, you braved all <b>9 haunted floors</b> of the mansion.
+            The wealthy couple returns, never knowing how close their home
+            is to devouring its guests.
+          </div>
+          <div class="small-text">
+            Press <b>R</b> to house-sit again.
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================
+    // Drawing Helpers
+    // =========================
+
+    function drawRect(x, y, w, h, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    }
+
+    function drawOutlineRect(x, y, w, h, color) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    }
+
+    function drawText(text, x, y, size = 10, color = "#ffffff") {
+      ctx.fillStyle = color;
+      ctx.font = `${size}px "Press Start 2P", system-ui, sans-serif`;
+      ctx.textBaseline = "top";
+      ctx.fillText(text, Math.round(x), Math.round(y));
+    }
+
+    function drawHud() {
+      // Top bar background
+      drawRect(0, 0, WIDTH, 32, "#050308");
+
+      // Floor
+      drawText(`Floor ${currentFloor}/9`, 10, 8, 10, "#ffdd55");
+
+      // Health text
+      drawText(`HP: ${player.health}/${player.maxHealth}`, 170, 8, 8, "#ff6666");
+
+      // Hearts count
+      drawText(`Hearts: ${player.hearts}`, 350, 8, 8, "#ff99ff");
+    }
+
+    function drawHallway() {
+      // Basic 32-bit-ish fake 3D hallway: gradient + receding lines
+      const grad = ctx.createLinearGradient(0, 32, 0, HEIGHT);
+      grad.addColorStop(0, "#1b1020");
+      grad.addColorStop(0.4, "#09040c");
+      grad.addColorStop(1, "#020003");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 32, WIDTH, HEIGHT - 32);
+
+      // Floor planks / tiles
+      ctx.save();
+      ctx.translate(0, 32 + hallwayOffset);
+      ctx.strokeStyle = "rgba(80,80,100,0.4)";
+      ctx.lineWidth = 1;
+      for (let y = 40; y < HEIGHT; y += 20) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(WIDTH, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Walls (left/right)
+      drawRect(0, 32, 30, HEIGHT - 32, "#120812");
+      drawRect(WIDTH - 30, 32, 30, HEIGHT - 32, "#120812");
+
+      // Random framed pictures / sconces effect
+      for (let i = 0; i < 5; i++) {
+        const y = 60 + i * 50;
+        drawOutlineRect(12, y, 16, 12, "#443344");
+        drawOutlineRect(WIDTH - 26, y + 10, 16, 12, "#443344");
+      }
+    }
+
+    function drawPlayer() {
+      // Jared: simple 32-bit blocky sprite
+      // Body
+      drawRect(player.x, player.y, player.w, player.h, "#4cc3ff");
+      // Head
+      drawRect(player.x + 4, player.y - 12, player.w - 8, 12, "#f6d7b0");
+      // Eyes
+      drawRect(player.x + 7, player.y - 8, 3, 3, "#000000");
+      drawRect(player.x + player.w - 10, player.y - 8, 3, 3, "#000000");
+    }
+
+    function drawMonster(monster) {
+      ctx.save();
+      ctx.globalAlpha = monster.alpha;
+
+      let bodyColor = "#666666";
+      let accentColor = "#ffffff";
+
+      switch (monster.type) {
+        case "Skeleton":
+          bodyColor = "#f5f5f5";
+          accentColor = "#000000";
+          break;
+        case "Frankenstein":
+          bodyColor = "#4caf50";
+          accentColor = "#222222";
+          break;
+        case "Witch":
+          bodyColor = "#443388";
+          accentColor = "#88ff88";
+          break;
+        case "Goblin":
+          bodyColor = "#5fad2f";
+          accentColor = "#222222";
+          break;
+        case "Hockey Mask Killer":
+          bodyColor = "#303030";
+          accentColor = "#ffffff";
+          break;
+      }
+
+      // Body
+      drawRect(monster.x, monster.y, monster.w, monster.h, bodyColor);
+      // Head
+      drawRect(monster.x + 4, monster.y - 12, monster.w - 8, 12, accentColor);
+
+      // Eyes / mask pattern
+      if (monster.type === "Skeleton" || monster.type === "Frankenstein" || monster.type === "Goblin") {
+        drawRect(monster.x + 7, monster.y - 8, 3, 3, "#000000");
+        drawRect(monster.x + monster.w - 10, monster.y - 8, 3, 3, "#000000");
+      } else if (monster.type === "Witch") {
+        // Eyes + hat effect
+        drawRect(monster.x + 7, monster.y - 8, 3, 3, "#00ff00");
+        drawRect(monster.x + monster.w - 10, monster.y - 8, 3, 3, "#00ff00");
+        // hat brim
+        drawRect(monster.x + 2, monster.y - 14, monster.w - 4, 3, "#221144");
+        drawRect(monster.x + 8, monster.y - 20, 8, 6, "#221144");
+      } else if (monster.type === "Hockey Mask Killer") {
+        drawRect(monster.x + 7, monster.y - 8, 3, 3, "#000000");
+        drawRect(monster.x + monster.w - 10, monster.y - 8, 3, 3, "#000000");
+        // mask dots
+        drawRect(monster.x + 9, monster.y - 4, 2, 2, "#cc0000");
+        drawRect(monster.x + monster.w - 11, monster.y - 4, 2, 2, "#cc0000");
+      }
+
+      ctx.restore();
+    }
+
+    function drawHeart(h) {
+      // Pixel heart
+      const s = h.size;
+      const x = h.x;
+      const y = h.y;
+      ctx.fillStyle = "#ff3366";
+
+      // Simple block heart shape
+      drawRect(x + s * 0.25, y, s * 0.5, s * 0.25);
+      drawRect(x, y + s * 0.25, s, s * 0.25);
+      drawRect(x + s * 0.125, y + s * 0.5, s * 0.75, s * 0.25);
+      drawRect(x + s * 0.25, y + s * 0.75, s * 0.5, s * 0.25);
+    }
+
+    // =========================
+    // Collision
+    // =========================
+
+    function rectsOverlap(a, b) {
+      return !(
+        a.x + a.w < b.x ||
+        a.x > b.x + b.w ||
+        a.y + a.h < b.y ||
+        a.y > b.y + b.h
+      );
+    }
+
+    // =========================
+    // Update Logic
+    // =========================
+
+    let lastTime = 0;
+    function gameLoop(timestamp) {
+      const dt = (timestamp - lastTime) / 1000 || 0;
+      lastTime = timestamp;
+
+      update(dt);
+      draw();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    function update(dt) {
+      if (gameState === STATE.TITLE || gameState === STATE.FLOOR_COMPLETE ||
+          gameState === STATE.GAME_OVER || gameState === STATE.VICTORY) {
+        // Only animate hallway subtly
+        hallwayOffset += 10 * dt;
+        if (hallwayOffset > 20) hallwayOffset -= 20;
+        return;
+      }
+
+      // -------------------------
+      // Handle Player Movement
+      // -------------------------
+      const left = keys["a"] || keys["arrowleft"];
+      const right = keys["d"] || keys["arrowright"];
+      const up = keys["w"] || keys["arrowup"];
+      const down = keys["s"] || keys["arrowdown"];
+
+      player.vx = 0;
+      player.vy = 0;
+
+      if (left) player.vx = -player.speed;
+      if (right) player.vx = player.speed;
+      if (up) player.vy = -player.speed;
+      if (down) player.vy = player.speed;
+
+      player.x += player.vx;
+      player.y += player.vy;
+
+      // Constrain to hallway interior
+      const leftBound = 30 + 6;
+      const rightBound = WIDTH - 30 - 6 - player.w;
+      const topBound = 32 + 8;
+      const bottomBound = HEIGHT - 8 - player.h;
+
+      if (player.x < leftBound) player.x = leftBound;
+      if (player.x > rightBound) player.x = rightBound;
+      if (player.y < topBound) player.y = topBound;
+      if (player.y > bottomBound) player.y = bottomBound;
+
+      // Fake hallway scroll
+      hallwayOffset += player.vy * 0.5;
+      if (hallwayOffset > 20) hallwayOffset -= 20;
+      if (hallwayOffset < 0) hallwayOffset += 20;
+
+      // -------------------------
+      // Monsters AI
+      // -------------------------
+      monsters.forEach(m => {
+        // Fade in / reveal
+        if (!m.revealed) {
+          m.alpha += dt;
+          if (m.alpha >= 1) {
+            m.alpha = 1;
+            m.revealed = true;
+          }
+        }
+
+        // Simple wandering / homing
+        m.dirTimer -= dt;
+        if (m.dirTimer <= 0) {
+          m.dirTimer = randRange(1, 3);
+          // Slight homing towards player
+          const dx = player.x - m.x;
+          const dy = player.y - m.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const mult = 0.5;
+          m.vx = (dx / len) * m.speed * mult;
+          m.vy = (dy / len) * m.speed * mult;
+        }
+
+        m.x += m.vx;
+        m.y += m.vy;
+
+        // Constrain them too
+        const mw = m.w;
+        const mh = m.h;
+        if (m.x < leftBound) m.x = leftBound;
+        if (m.x > WIDTH - 30 - 6 - mw) m.x = WIDTH - 30 - 6 - mw;
+        if (m.y < topBound + 20) m.y = topBound + 20;
+        if (m.y > bottomBound - 10) m.y = bottomBound - 10;
+      });
+
+      // -------------------------
+      // Hearts (pickup)
+      // -------------------------
+      hearts = hearts.filter(h => {
+        const box = { x: h.x, y: h.y, w: h.size, h: h.size };
+        if (rectsOverlap(
+          {x: player.x, y: player.y - 12, w: player.w, h: player.h + 12},
+          box
+        )) {
+          // On pickup, grant fear-fender heart
+          player.hearts += 1;
+          // Also heal 1 HP, capped
+          player.health = Math.min(player.maxHealth, player.health + 1);
+          return false; // remove
+        }
+        return true;
+      });
+
+      // -------------------------
+      // Monster Collisions
+      // -------------------------
+      monsters.forEach(m => {
+        const pBox = { x: player.x, y: player.y, w: player.w, h: player.h };
+        const mBox = { x: m.x, y: m.y, w: m.w, h: m.h };
+        if (rectsOverlap(pBox, mBox)) {
+          // Damage calculation with hearts
+          // Hearts reduce incoming damage to 1 and are consumed one by one
+          if (player.hearts > 0) {
+            player.hearts -= 1;
+            player.health -= 1;
+          } else {
+            player.health -= 2;
+          }
+
+          // Knockback
+          const dx = player.x - m.x;
+          const dy = player.y - m.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const knock = 14;
+          player.x += (dx / len) * knock;
+          player.y += (dy / len) * knock;
+
+          // Clamp after knockback
+          if (player.x < leftBound) player.x = leftBound;
+          if (player.x > rightBound) player.x = rightBound;
+          if (player.y < topBound) player.y = topBound;
+          if (player.y > bottomBound) player.y = bottomBound;
+
+          // Slight cooldown: move monster away a bit
+          m.x -= (dx / len) * 10;
+          m.y -= (dy / len) * 10;
+
+          // If dead -> game over
+          if (player.health <= 0) {
+            gameState = STATE.GAME_OVER;
+            showGameOverOverlay();
+          }
+        }
+      });
+
+      // -------------------------
+      // Floor Completion Condition
+      // -------------------------
+      // For this version, you "clear" a floor by reaching the top
+      // of the hallway OR by collecting all hearts AND surviving a bit.
+      if (player.y <= topBound + 2 || (hearts.length === 0 && monsters.length === 0)) {
+        gameState = STATE.FLOOR_COMPLETE;
+        showFloorCompleteOverlay();
+      }
+    }
+
+    // =========================
+    // Draw
+    // =========================
+
+    function draw() {
+      // Clear
+      ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+      // Hallway
+      drawHallway();
+
+      // Hearts
+      hearts.forEach(drawHeart);
+
+      // Monsters
+      monsters.forEach(drawMonster);
+
+      // Player
+      drawPlayer();
+
+      // HUD
+      drawHud();
+
+      // Optional subtle label
+      drawText("Haunted House", WIDTH - 190, HEIGHT - 24, 8, "rgba(255,255,255,0.3)");
+    }
+
+    // =========================
+    // Start
+    // =========================
+
+    resetGame();
+    showTitleOverlay();
+    requestAnimationFrame(gameLoop);
+  </script>
+</body>
+</html>
